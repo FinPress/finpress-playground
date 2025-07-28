@@ -68,7 +68,6 @@ type MountObject = {
  */
 export class PHP implements Disposable {
 	protected [__private__dont__use]: any;
-	#sapiName?: string;
 	#webSapiInitialized = false;
 	#wasmErrorsTarget: UnhandledRejectionsTarget | null = null;
 	#eventListeners: Map<string, Set<PHPEventListener>> = new Map();
@@ -77,6 +76,7 @@ export class PHP implements Disposable {
 	requestHandler?: PHPRequestHandler;
 	private cliCalled = false;
 	private runStreamCalled = false;
+	private sapiName = 'playground';
 
 	/**
 	 * An exclusive lock that prevent multiple requests from running at
@@ -308,6 +308,10 @@ export class PHP implements Disposable {
 						}
 					}
 				}
+				// Set the SAPI name if it was set via setSapiName()
+				if(defined('PLAYGROUND_SAPI_NAME')) {
+					set_sapi_name(PLAYGROUND_SAPI_NAME);
+				}
 				// Preload all the files from /internal/shared/preload
 				foreach (glob('/internal/shared/preload/*.php') as $file) {
 					require_once $file;
@@ -338,19 +342,8 @@ export class PHP implements Disposable {
 
 	/** @inheritDoc */
 	async setSapiName(newName: string) {
-		const result = this[__private__dont__use].ccall(
-			'wasm_set_sapi_name',
-			NUMBER,
-			[STRING],
-			[newName]
-		);
-		if (result !== 0) {
-			throw new Error(
-				'Could not set SAPI name. This can only be done before the PHP WASM module is initialized.' +
-					'Did you already dispatch any requests?'
-			);
-		}
-		this.#sapiName = newName;
+		this.sapiName = newName;
+		this.defineConstant('PLAYGROUND_SAPI_NAME', newName);
 	}
 
 	/**
@@ -593,6 +586,7 @@ export class PHP implements Disposable {
 			async () => {
 				if (!this.#webSapiInitialized) {
 					await this.#initWebRuntime();
+					this.setSapiName(this.sapiName);
 					this.#webSapiInitialized = true;
 				}
 				if (
@@ -1272,10 +1266,6 @@ export class PHP implements Disposable {
 		// Initialize the new runtime
 		this.initializeRuntime(runtime);
 
-		if (this.#sapiName) {
-			this.setSapiName(this.#sapiName);
-		}
-
 		// Copy the old /internal directory to the new filesystem
 		copyFS(oldFS, this[__private__dont__use].FS, '/internal');
 
@@ -1366,14 +1356,20 @@ export class PHP implements Disposable {
 			);
 		}
 
+		const sapiNameBefore = this.sapiName;
+		this.sapiName = 'cli';
 		return await this.#executeWithErrorHandling(() => {
 			return this[__private__dont__use].ccall('run_cli', null, [], [], {
 				async: true,
 			});
-		}).then((response) => {
-			response.exitCode.finally(release);
-			return response;
-		});
+		})
+			.then((response) => {
+				response.exitCode.finally(release);
+				return response;
+			})
+			.finally(() => {
+				this.setSapiName(sapiNameBefore);
+			});
 	}
 
 	setSkipShebang(shouldSkip: boolean) {
