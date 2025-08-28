@@ -1,4 +1,4 @@
-import { useAppSelector, useAppDispatch } from '../../../lib/state/redux/store';
+import { useAppSelector } from '../../../lib/state/redux/store';
 import {
 	DropdownMenu,
 	DropdownMenuItem,
@@ -7,11 +7,12 @@ import {
 	// @ts-ignore
 } from '@wordpress/components/build/dropdown-menu-v2/index.js';
 import css from './style.module.css';
-import { persistTemporarySite } from '../../../lib/state/redux/persist-temporary-site';
 import { selectClientInfoBySiteSlug } from '../../../lib/state/redux/slice-clients';
 import { useLocalFsAvailability } from '../../../lib/hooks/use-local-fs-availability';
 import { isOpfsAvailable } from '../../../lib/state/opfs/opfs-site-storage';
-import type { SiteStorageType } from '../../../lib/site-metadata';
+import { useState } from 'react';
+import { SaveSiteModal } from '../../save-site-modal';
+import type { PersistedSiteStorageType } from '../../../lib/site-metadata';
 
 export function SitePersistButton({
 	siteSlug,
@@ -20,34 +21,40 @@ export function SitePersistButton({
 }: {
 	siteSlug: string;
 	children: React.ReactNode;
-	storage?: Extract<SiteStorageType, 'opfs' | 'local-fs'> | null;
+	storage?: PersistedSiteStorageType | null;
 }) {
+	const [selectedStorageType, setSelectedStorageType] =
+		useState<PersistedSiteStorageType | null>(null);
 	const clientInfo = useAppSelector((state) =>
 		selectClientInfoBySiteSlug(state, siteSlug)
 	);
 	const localFsAvailability = useLocalFsAvailability(clientInfo?.client);
-	const dispatch = useAppDispatch();
+
+	const persistSiteClick = (storageType: PersistedSiteStorageType) => {
+		setSelectedStorageType(storageType);
+	};
+
+	if (selectedStorageType) {
+		return (
+			<SaveSiteModal
+				storageType={selectedStorageType}
+				onClose={() => setSelectedStorageType(null)}
+			/>
+		);
+	}
 
 	if (!clientInfo?.opfsSync || clientInfo.opfsSync?.status === 'error') {
 		let button = null;
 		if (storage) {
 			button = (
-				<div
-					onClick={() =>
-						dispatch(persistTemporarySite(siteSlug, storage))
-					}
-				>
-					{children}
-				</div>
+				<div onClick={() => persistSiteClick(storage)}>{children}</div>
 			);
 		} else {
 			button = (
 				<DropdownMenu trigger={children}>
 					<DropdownMenuItem
 						disabled={!isOpfsAvailable}
-						onClick={() =>
-							dispatch(persistTemporarySite(siteSlug, 'opfs'))
-						}
+						onClick={() => persistSiteClick('opfs')}
 					>
 						<DropdownMenuItemLabel>
 							Save in this browser
@@ -62,9 +69,7 @@ export function SitePersistButton({
 					</DropdownMenuItem>
 					<DropdownMenuItem
 						disabled={localFsAvailability !== 'available'}
-						onClick={() =>
-							dispatch(persistTemporarySite(siteSlug, 'local-fs'))
-						}
+						onClick={() => persistSiteClick('local-fs')}
 					>
 						<DropdownMenuItemLabel>
 							Save in a local directory
