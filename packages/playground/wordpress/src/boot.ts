@@ -9,8 +9,6 @@ import type {
 import {
 	PHP,
 	PHPRequestHandler,
-	proxyFileSystem,
-	isPathToSharedFS,
 	rotatePHPRuntime,
 	sandboxedSpawnHandlerFactory,
 	setPhpIniEntries,
@@ -39,7 +37,10 @@ export type DatabaseType = 'sqlite' | 'mysql' | 'custom';
 
 export interface BootRequestHandlerOptions {
 	createPhpRuntime: (isPrimary?: boolean) => Promise<number>;
-	onPHPInstanceCreated?: (php: PHP) => Promise<void>;
+	onPHPInstanceCreated?: (
+		php: PHP,
+		{ isPrimary }: { isPrimary: boolean }
+	) => Promise<void>;
 	/**
 	 * PHP SAPI name to be returned by get_sapi_name(). Overriding
 	 * it is useful for running programs that check for this value,
@@ -267,24 +268,6 @@ export async function bootRequestHandler(options: BootRequestHandlerOptions) {
 				php,
 				joinPaths(new URL(options.siteUrl).pathname, 'phpinfo.php')
 			);
-		} else {
-			const pathsToShareBetweenPhpInstances = [
-				'/tmp',
-				requestHandler.documentRoot,
-				'/internal/shared',
-				'/internal/symlinks',
-			];
-			const pathsToProxy = pathsToShareBetweenPhpInstances.filter(
-				(path) => !isPathToSharedFS(php, path)
-			);
-
-			// Proxy the filesystem for all secondary PHP instances to
-			// the primary one.
-			proxyFileSystem(
-				await requestHandler.getPrimaryPhp(),
-				php,
-				pathsToProxy
-			);
 		}
 
 		// Spawn handler is responsible for spawning processes for all the
@@ -305,7 +288,7 @@ export async function bootRequestHandler(options: BootRequestHandlerOptions) {
 		});
 
 		if (options.onPHPInstanceCreated) {
-			await options.onPHPInstanceCreated(php);
+			await options.onPHPInstanceCreated(php, { isPrimary });
 		}
 
 		return php;
