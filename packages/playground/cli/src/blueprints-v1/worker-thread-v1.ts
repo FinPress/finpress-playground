@@ -58,6 +58,8 @@ interface WorkerBootRequestHandlerOptions {
 	processIdSpaceLength: number;
 	trace: boolean;
 	nativeInternalDirPath: string;
+	mountsBeforeWpInstall: Array<Mount>;
+	mountsAfterWpInstall: Array<Mount>;
 }
 
 /**
@@ -202,12 +204,18 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 				},
 				hooks: {
 					async beforeWordPressFiles(php) {
-						mountResources(php, mountsBeforeWpInstall);
+						await mountResources(php, mountsBeforeWpInstall);
 					},
 				},
 				cookieStore: internalCookieStore ? undefined : false,
 				dataSqlPath,
 				spawnHandler: sandboxedSpawnHandlerFactory,
+				async onPHPInstanceCreated(php, { isPrimary }) {
+					if (!isPrimary) {
+						await mountResources(php, mountsBeforeWpInstall);
+						await mountResources(php, mountsAfterWpInstall);
+					}
+				},
 			});
 			this.__internal_setRequestHandler(requestHandler);
 
@@ -225,10 +233,6 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 
 	async bootAsSecondaryWorker(args: WorkerBootOptions) {
 		await this.bootRequestHandler(args);
-		const primaryPhp = this.__internal_getPHP()!;
-		// When secondary workers are spawned, WordPress is already installed.
-		await mountResources(primaryPhp, args.mountsBeforeWpInstall || []);
-		await mountResources(primaryPhp, args.mountsAfterWpInstall || []);
 	}
 
 	async bootRequestHandler({
@@ -239,6 +243,8 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 		processIdSpaceLength,
 		trace,
 		nativeInternalDirPath,
+		mountsBeforeWpInstall,
+		mountsAfterWpInstall,
 	}: WorkerBootRequestHandlerOptions) {
 		if (this.booted) {
 			throw new Error('Playground already booted');
@@ -275,6 +281,10 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 						},
 						followSymlinks: allow?.includes('follow-symlinks'),
 					});
+				},
+				async onPHPInstanceCreated(php) {
+					await mountResources(php, mountsBeforeWpInstall);
+					await mountResources(php, mountsAfterWpInstall);
 				},
 				sapiName: 'cli',
 				cookieStore: false,

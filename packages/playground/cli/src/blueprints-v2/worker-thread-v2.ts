@@ -110,7 +110,7 @@ const output = {
 	},
 };
 
-export type WorkerBootArgs = RunCLIArgs & {
+export type PrimaryWorkerBootArgs = RunCLIArgs & {
 	php: SupportedPHPVersion;
 	siteUrl: string;
 	firstProcessId: number;
@@ -125,7 +125,7 @@ type WorkerRunBlueprintArgs = RunCLIArgs & {
 	blueprint: BlueprintV2Declaration | ParsedBlueprintV2Declaration;
 };
 
-interface WorkerBootRequestHandlerOptions {
+export type SecondaryWorkerBootArgs = {
 	siteUrl: string;
 	allow?: string;
 	php: SupportedPHPVersion;
@@ -137,7 +137,18 @@ interface WorkerBootRequestHandlerOptions {
 	trace: boolean;
 	nativeInternalDirPath: string;
 	withXdebug?: boolean;
-}
+	mountsBeforeWpInstall?: Array<Mount>;
+	mountsAfterWpInstall?: Array<Mount>;
+};
+
+export type WorkerBootRequestHandlerOptions = Omit<
+	SecondaryWorkerBootArgs,
+	'mountsBeforeWpInstall' | 'mountsAfterWpInstall'
+> & {
+	onPHPInstanceCreated: Parameters<
+		typeof bootRequestHandler
+	>[0]['onPHPInstanceCreated'];
+};
 
 export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 	booted = false;
@@ -180,13 +191,13 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 		}
 	}
 
-	async bootAsPrimaryWorker(args: WorkerBootArgs) {
+	async bootAsPrimaryWorker(args: PrimaryWorkerBootArgs) {
 		const constants = {
 			WP_DEBUG: true,
 			WP_DEBUG_LOG: true,
 			WP_DEBUG_DISPLAY: false,
 		};
-		const requestHandlerOptions = {
+		const requestHandlerOptions: WorkerBootRequestHandlerOptions = {
 			...args,
 			createFiles: {
 				'/internal/shared/ca-bundle.crt': rootCertificates.join('\n'),
@@ -194,6 +205,19 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 			constants,
 			phpIniEntries: {
 				'openssl.cafile': '/internal/shared/ca-bundle.crt',
+			},
+			onPHPInstanceCreated: async (php: PHP, { isPrimary }) => {
+				await mountResources(php, args['mount-before-install'] || []);
+				if (isPrimary) {
+					// Do not mount for the primary process in the primary worker
+					// because we want to mount after WordPress installation.
+				} else {
+					// TODO: Is it possible for a secondary worker to be created
+					// before WordPress installation is complete? If so, we need to fix this to
+					// only mount afterward.
+					// TODO: Why do post-install mounts matter?
+					await mountResources(php, args.mount || []);
+				}
 			},
 		};
 		await this.bootRequestHandler(requestHandlerOptions);
@@ -209,12 +233,14 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 		await this.runBlueprintV2(args);
 	}
 
-	async bootAsSecondaryWorker(args: WorkerBootArgs) {
-		await this.bootRequestHandler(args);
-		const primaryPhp = this.__internal_getPHP()!;
-		// When secondary workers are spawned, WordPress is already installed.
-		await mountResources(primaryPhp, args['mount-before-install'] || []);
-		await mountResources(primaryPhp, args.mount || []);
+	async bootAsSecondaryWorker(args: SecondaryWorkerBootArgs) {
+		await this.bootRequestHandler({
+			...args,
+			onPHPInstanceCreated: async (php: PHP) => {
+				await mountResources(php, args.mountsBeforeWpInstall || []);
+				await mountResources(php, args.mountsAfterWpInstall || []);
+			},
+		});
 	}
 
 	async runBlueprintV2(args: WorkerRunBlueprintArgs) {
@@ -374,6 +400,7 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 		trace,
 		nativeInternalDirPath,
 		withXdebug,
+		onPHPInstanceCreated,
 	}: WorkerBootRequestHandlerOptions) {
 		if (this.booted) {
 			throw new Error('Playground already booted');
@@ -416,6 +443,7 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 						withXdebug,
 					});
 				},
+				onPHPInstanceCreated,
 				sapiName: 'cli',
 				createFiles,
 				constants,
