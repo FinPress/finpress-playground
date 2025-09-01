@@ -6,7 +6,7 @@
  * @property {string} lastRelease
  */
 
-export const lastRefreshed = '2025-08-29T00:11:17.307Z';
+export const lastRefreshed = '2025-08-30T04:51:41.075Z';
 
 /**
  * @type {PhpVersion[]}
