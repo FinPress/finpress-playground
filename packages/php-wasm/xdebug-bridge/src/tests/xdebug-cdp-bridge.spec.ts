@@ -41,7 +41,7 @@ describe('XdebugCDPBridge', () => {
 
 	it('initializes with correct script IDs', () => {
 		expect(bridge['scriptIdByUrl'].get('array.php')).toBe('1');
-		expect(bridge['scriptIdByUrl'].get('test.php')).toBe('2');
+		expect(bridge['scriptIdByUrl'].get('test.php')).toBe('4');
 	});
 
 	it('registers event handlers in start function', () => {
@@ -123,7 +123,7 @@ describe('XdebugCDPBridge', () => {
 				breakpointId: '1',
 				locations: [
 					{
-						scriptId: '3',
+						scriptId: '5',
 						lineNumber: 4,
 						columnNumber: 0,
 					},
@@ -268,7 +268,7 @@ describe('XdebugCDPBridge', () => {
 	it('ignores files from excluded path', async () => {
 		const excludedPath = '/internal/shared';
 
-		const file = `${import.meta.dirname}/fixtures/test.php`;
+		const file = `${import.meta.dirname}/fixtures/excluded-paths.php`;
 
 		const messages: any[] = [];
 
@@ -357,6 +357,85 @@ describe('XdebugCDPBridge', () => {
 				expect.objectContaining({
 					params: expect.objectContaining({
 						url: expect.stringContaining(excludedPath),
+					}),
+				}),
+			])
+		);
+	});
+
+	it('ignores files from excluded path except when stepping into manually', async () => {
+		const excludedPath = `${import.meta.dirname}/fixtures/excluded-paths/`;
+
+		bridge.stop();
+
+		dbgpSession = new DbgpSession();
+		cdpServer = new CDPServer();
+		bridge = new XdebugCDPBridge(dbgpSession, cdpServer, {
+			knownScriptUrls: fs.readdirSync(`${import.meta.dirname}/fixtures`),
+			getPHPFile: (file) => php.readFileAsText(file),
+			excludedPaths: ['/internal/shared', excludedPath],
+		});
+
+		const file = `${import.meta.dirname}/fixtures/excluded-paths.php`;
+
+		const messages: any[] = [];
+
+		const script = fs.readFileSync(file);
+
+		php.writeFile(file, script.toString());
+
+		bridge.start();
+
+		await php.runStream({ scriptPath: file });
+
+		let steps = 5;
+
+		await new Promise<void>((resolve) => {
+			const original = cdpServer.sendMessage.bind(cdpServer);
+			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((message) => {
+				if (message.method === 'Debugger.paused') {
+					if (steps == 6) {
+						dbgpSession.sendCommand(
+							`breakpoint_set -t line -f ${file} -n 9 -i ${steps}`
+						);
+						dbgpSession.sendCommand(`run -i ${steps}`);
+					} else if (steps == 8) {
+						bridge['handleCdpMessage']({
+							method: 'Debugger.stepInto',
+						});
+					}
+				}
+				if (message.method === 'Debugger.scriptParsed') {
+					messages.push(message);
+
+					if (steps == 10) {
+						dbgpSession.sendCommand(`run -i ${steps}`);
+					}
+				}
+				if (message.method === 'Debugger.resumed') {
+					resolve();
+				}
+
+				steps++;
+
+				return original(message);
+			});
+		});
+
+		expect(messages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					params: expect.objectContaining({
+						url: expect.stringContaining(excludedPath),
+					}),
+				}),
+			])
+		);
+		expect(messages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					params: expect.objectContaining({
+						url: expect.stringContaining(file),
 					}),
 				}),
 			])

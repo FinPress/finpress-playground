@@ -577,13 +577,16 @@ export class XdebugCDPBridge {
 					// These come when execution stops or ends
 					const status = attrs.status; // 'break' or 'stopping'
 					// const reason = attrs.reason; // 'ok', 'breakpoint', 'exception', etc. // Note: not currently needed
-					this.xdebugStatus = status;
 
 					// NEW: send scriptParsed for any newly discovered file
 					if (response['xdebug:message']) {
 						const fileUri = response['xdebug:message'].$.filename;
 						if (fileUri && !this.scriptIdByUrl.has(fileUri)) {
-							if (this.isExcludedPath(fileUri)) {
+							if (
+								(this.xdebugStatus === 'starting' ||
+									command !== 'step_into') &&
+								this.isExcludedPath(fileUri)
+							) {
 								this.sendDbgpCommand('step_over');
 								break;
 							} else {
@@ -602,6 +605,9 @@ export class XdebugCDPBridge {
 							}
 						}
 					}
+
+					this.xdebugStatus = status;
+
 					if (status === 'break') {
 						// Paused at breakpoint or step or exception
 						// Get more info: which breakpoint or where
