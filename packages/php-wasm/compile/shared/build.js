@@ -34,8 +34,8 @@ const argParser = yargs(process.argv.slice(2))
 			description: 'Build with DWARF debug information.',
 		},
 		WITH_JSPI: {
-			type: 'boolean',
-			default: false,
+			type: 'string',
+			choices: ['yes', 'no'],
 			description: 'Build with JSPI support',
 		},
 	});
@@ -71,7 +71,9 @@ if (!requestedVersion || requestedVersion === 'undefined') {
 }
 
 const sourceDir = path.dirname(new URL(import.meta.url).pathname);
-const outputDirs = path.resolve(process.cwd(), args['OUTPUT_DIR']);
+const outputDirs = args['OUTPUT_DIR'].map((dir) =>
+	path.resolve(process.cwd(), dir)
+);
 
 // Build the base image
 await asyncSpawn('make', ['base-image'], {
@@ -149,7 +151,9 @@ await asyncSpawn(
 	{ cwd: path.dirname(sourceDir), stdio: 'inherit' }
 );
 
-const sharedDirs = path.resolve(process.cwd(), args['OUTPUT_DIR']);
+const sharedDirs = args['SHARED_DIR'].map((dir) =>
+	path.resolve(process.cwd(), dir)
+);
 
 // Copy data files
 if (fs.existsSync(`${sourceDir}/${library}/data`)) {
