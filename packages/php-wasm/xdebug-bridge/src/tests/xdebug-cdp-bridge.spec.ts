@@ -46,7 +46,7 @@ describe('XdebugCDPBridge', () => {
 
 	it('initializes with correct script IDs', () => {
 		expect(bridge['scriptIdByUrl'].get(`${fixtures}/array.php`)).toBe('1');
-		expect(bridge['scriptIdByUrl'].get(`${fixtures}/test.php`)).toBe('2');
+		expect(bridge['scriptIdByUrl'].get(`${fixtures}/test.php`)).toBe('4');
 	});
 
 	it('registers event handlers in start function', () => {
@@ -124,7 +124,7 @@ describe('XdebugCDPBridge', () => {
 				breakpointId: '1',
 				locations: [
 					{
-						scriptId: '3',
+						scriptId: '5',
 						lineNumber: 4,
 						columnNumber: 0,
 					},
@@ -172,15 +172,15 @@ describe('XdebugCDPBridge', () => {
 
 		await new Promise((resolve) => {
 			const original = cdpServer.sendMessage.bind(cdpServer);
-			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((msg) => {
-				if (msg.method === 'Debugger.paused') resolve(msg);
-				return original(msg);
+			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((message) => {
+				if (message.method === 'Debugger.paused') resolve(message);
+				return original(message);
 			});
 		});
 
 		expect(
 			[...bridge['scriptIdByUrl'].entries()].find(
-				([, v]) => v === '2'
+				([, v]) => v === '4'
 			)?.[0]
 		).toBe(`${fixtures}/test.php`);
 
@@ -191,8 +191,54 @@ describe('XdebugCDPBridge', () => {
 					callFrames: expect.arrayContaining([
 						expect.objectContaining({
 							location: expect.objectContaining({
-								scriptId: '2',
+								scriptId: '4',
 								lineNumber: 7,
+							}),
+						}),
+					]),
+				}),
+			})
+		);
+	});
+
+	it('connects to Xdebug and pauses on the first line read when breakOnFirstLine enabled', async () => {
+		bridge = new XdebugCDPBridge(dbgpSession, cdpServer, {
+			knownScriptUrls: fs
+				.readdirSync(fixtures)
+				.map((file) => `${fixtures}/${file}`),
+			getPHPFile: (file) => php.readFileAsText(file),
+			breakOnFirstLine: true,
+		});
+
+		bridge.start();
+
+		await php.runStream({
+			scriptPath: `${fixtures}/test.php`,
+		});
+
+		await new Promise((resolve) => {
+			const original = cdpServer.sendMessage.bind(cdpServer);
+			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((message) => {
+				if (message.method === 'Debugger.paused') resolve(message);
+				return original(message);
+			});
+		});
+
+		expect(
+			[...bridge['scriptIdByUrl'].entries()].find(
+				([, v]) => v === '5'
+			)?.[0]
+		).toBe('/internal/shared/auto_prepend_file.php');
+
+		expect(cdpServer.sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				method: 'Debugger.paused',
+				params: expect.objectContaining({
+					callFrames: expect.arrayContaining([
+						expect.objectContaining({
+							location: expect.objectContaining({
+								scriptId: '5',
+								lineNumber: 2,
 							}),
 						}),
 					]),
@@ -296,7 +342,9 @@ describe('XdebugCDPBridge', () => {
 		]);
 	});
 
-	it('connects to Xdebug and pauses on the first line read when breakOnFirstLine enabled', async () => {
+	it('ignores files from excluded path', async () => {
+		const excludedPath = '/internal/shared';
+
 		bridge = new XdebugCDPBridge(dbgpSession, cdpServer, {
 			knownScriptUrls: fs
 				.readdirSync(fixtures)
@@ -305,40 +353,179 @@ describe('XdebugCDPBridge', () => {
 			breakOnFirstLine: true,
 		});
 
+		const file = `${fixtures}/excluded-paths.php`;
+
+		const messages: any[] = [];
+
+		const script = fs.readFileSync(file);
+
+		php.writeFile(file, script.toString());
+
 		bridge.start();
 
-		await php.runStream({
-			scriptPath: `${fixtures}/test.php`,
-		});
+		await php.runStream({ scriptPath: file });
 
-		await new Promise((resolve) => {
+		await new Promise<void>((resolve) => {
 			const original = cdpServer.sendMessage.bind(cdpServer);
-			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((msg) => {
-				if (msg.method === 'Debugger.paused') resolve(msg);
-				return original(msg);
+			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((message) => {
+				if (message.method === 'Debugger.scriptParsed') {
+					messages.push(message);
+					resolve();
+				}
+				return original(message);
 			});
 		});
 
-		expect(
-			[...bridge['scriptIdByUrl'].entries()].find(
-				([, v]) => v === '3'
-			)?.[0]
-		).toBe('/internal/shared/auto_prepend_file.php');
-
-		expect(cdpServer.sendMessage).toHaveBeenCalledWith(
-			expect.objectContaining({
-				method: 'Debugger.paused',
-				params: expect.objectContaining({
-					callFrames: expect.arrayContaining([
-						expect.objectContaining({
-							location: expect.objectContaining({
-								scriptId: '3',
-								lineNumber: 2,
-							}),
-						}),
-					]),
+		expect(messages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					params: expect.objectContaining({
+						url: expect.stringContaining(excludedPath),
+					}),
 				}),
-			})
+			])
+		);
+		expect(messages).not.toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					params: expect.objectContaining({
+						url: expect.stringContaining(file),
+					}),
+				}),
+			])
+		);
+
+		bridge.stop();
+
+		php.exit();
+
+		messages.length = 0;
+
+		php = new PHP(
+			await loadNodeRuntime(RecommendedPHPVersion, { withXdebug: true })
+		);
+
+		dbgpSession = new DbgpSession();
+		cdpServer = new CDPServer();
+		bridge = new XdebugCDPBridge(dbgpSession, cdpServer, {
+			knownScriptUrls: fs.readdirSync(`${import.meta.dirname}/fixtures`),
+			getPHPFile: (file) => php.readFileAsText(file),
+			breakOnFirstLine: true,
+			excludedPaths: [excludedPath],
+		});
+
+		bridge.start();
+
+		await php.runStream({ scriptPath: file });
+
+		await new Promise<void>((resolve) => {
+			const original = cdpServer.sendMessage.bind(cdpServer);
+			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((message) => {
+				if (message.method === 'Debugger.scriptParsed') {
+					messages.push(message);
+					resolve();
+				}
+				return original(message);
+			});
+		});
+
+		expect(messages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					params: expect.objectContaining({
+						url: expect.stringContaining(file),
+					}),
+				}),
+			])
+		);
+		expect(messages).not.toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					params: expect.objectContaining({
+						url: expect.stringContaining(excludedPath),
+					}),
+				}),
+			])
+		);
+	});
+
+	it('ignores files from excluded path except when stepping into manually', async () => {
+		const excludedPath = `${fixtures}/excluded-paths/`;
+
+		bridge.stop();
+
+		dbgpSession = new DbgpSession();
+		cdpServer = new CDPServer();
+		bridge = new XdebugCDPBridge(dbgpSession, cdpServer, {
+			knownScriptUrls: fs.readdirSync(fixtures),
+			getPHPFile: (file) => php.readFileAsText(file),
+			breakOnFirstLine: true,
+			excludedPaths: ['/internal/shared', excludedPath],
+		});
+
+		const file = `${fixtures}/excluded-paths.php`;
+
+		const messages: any[] = [];
+
+		const script = fs.readFileSync(file);
+
+		php.writeFile(file, script.toString());
+
+		bridge.start();
+
+		await php.runStream({ scriptPath: file });
+
+		let steps = 5;
+
+		await new Promise<void>((resolve) => {
+			const original = cdpServer.sendMessage.bind(cdpServer);
+			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((message) => {
+				if (message.method === 'Debugger.paused') {
+					if (steps == 6) {
+						dbgpSession.sendCommand(
+							`breakpoint_set -t line -f ${file} -n 9 -i ${steps}`
+						);
+						dbgpSession.sendCommand(`run -i ${steps}`);
+					} else if (steps == 8) {
+						bridge['handleCdpMessage']({
+							method: 'Debugger.stepInto',
+						});
+					}
+				}
+				if (message.method === 'Debugger.scriptParsed') {
+					messages.push(message);
+
+					if (steps == 10) {
+						dbgpSession.sendCommand(`run -i ${steps}`);
+					}
+				}
+				if (message.method === 'Debugger.resumed') {
+					resolve();
+				}
+
+				steps++;
+
+				return original(message);
+			});
+		});
+
+		expect(messages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					params: expect.objectContaining({
+						url: expect.stringContaining(excludedPath),
+					}),
+				}),
+			])
+		);
+		expect(messages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					params: expect.objectContaining({
+						url: expect.stringContaining(file),
+					}),
+				}),
+			])
 		);
 	});
 });

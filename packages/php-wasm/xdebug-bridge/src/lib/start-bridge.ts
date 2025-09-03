@@ -14,6 +14,7 @@ export type StartBridgeConfig = {
 	phpInstance?: PHP;
 	getPHPFile?: (path: string) => string | Promise<string>;
 	breakOnFirstLine?: boolean;
+	excludedPaths?: string[];
 };
 
 export async function startBridge(config: StartBridgeConfig) {
@@ -71,6 +72,7 @@ export async function startBridge(config: StartBridgeConfig) {
 		knownScriptUrls: phpFiles,
 		phpRoot,
 		getPHPFile,
+		excludedPaths: config.excludedPaths,
 		breakOnFirstLine,
 	});
 }

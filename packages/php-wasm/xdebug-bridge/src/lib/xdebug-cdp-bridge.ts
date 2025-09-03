@@ -32,6 +32,7 @@ export interface XdebugCDPBridgeConfig {
 	phpRoot?: string;
 	getPHPFile(path: string): string | Promise<string>;
 	breakOnFirstLine?: boolean;
+	excludedPaths?: string[];
 }
 
 export class XdebugCDPBridge {
@@ -46,9 +47,11 @@ export class XdebugCDPBridge {
 	private nextObjectId = 1;
 	private callFramesMap: Map<string, number> = new Map(); // callFrameId -> stack depth
 	private xdebugConnected = false;
+	private xdebugInit = false;
 	private phpRoot: string;
 	private readPHPFile: (path: string) => string | Promise<string>;
 	private breakOnFirstLine;
+	private excludedPaths: string[];
 
 	constructor(
 		dbgp: DbgpSession,
@@ -57,8 +60,9 @@ export class XdebugCDPBridge {
 	) {
 		this.dbgp = dbgp;
 		this.cdp = cdp;
-		this.readPHPFile = config.getPHPFile;
 		this.phpRoot = config.phpRoot || '';
+		this.readPHPFile = config.getPHPFile;
+		this.excludedPaths = config.excludedPaths || [];
 		for (const url of config.knownScriptUrls) {
 			this.scriptIdByUrl.set(url, this.getOrCreateScriptId(url));
 		}
@@ -169,17 +173,23 @@ export class XdebugCDPBridge {
 
 	private sendInitialScripts() {
 		for (const [bridgeUri, scriptId] of this.scriptIdByUrl.entries()) {
-			this.cdp.sendMessage({
-				method: 'Debugger.scriptParsed',
-				params: {
-					scriptId,
-					url: this.uriFromBridgeToCDP(bridgeUri),
-					startLine: 0,
-					startColumn: 0,
-					executionContextId: 1,
-				},
-			});
+			if (!this.isExcludedPath(bridgeUri)) {
+				this.cdp.sendMessage({
+					method: 'Debugger.scriptParsed',
+					params: {
+						scriptId,
+						url: this.uriFromBridgeToCDP(bridgeUri),
+						startLine: 0,
+						startColumn: 0,
+						executionContextId: 1,
+					},
+				});
+			}
 		}
+	}
+
+	private isExcludedPath(url: string): boolean {
+		return this.excludedPaths.some((prefix) => url.startsWith(prefix));
 	}
 
 	private getOrCreateScriptId(url: string): string {
@@ -574,27 +584,36 @@ export class XdebugCDPBridge {
 				case 'step_out': {
 					// These come when execution stops or ends
 					const status = attrs.status; // 'break' or 'stopping'
-
 					// NEW: send scriptParsed for any newly discovered file
 					if (response['xdebug:message']) {
 						const bridgeUri = this.uriFromDBGPToBridge(
 							response['xdebug:message'].$.filename
 						);
-
 						if (bridgeUri && !this.scriptIdByUrl.has(bridgeUri)) {
-							this.cdp.sendMessage({
-								method: 'Debugger.scriptParsed',
-								params: {
-									scriptId:
-										this.getOrCreateScriptId(bridgeUri),
-									url: this.uriFromBridgeToCDP(bridgeUri),
-									startLine: 0,
-									startColumn: 0,
-									executionContextId: 1,
-								},
-							});
+							if (
+								(!this.xdebugInit || command !== 'step_into') &&
+								this.isExcludedPath(bridgeUri)
+							) {
+								this.sendDbgpCommand('step_over');
+								break;
+							} else {
+								this.cdp.sendMessage({
+									method: 'Debugger.scriptParsed',
+									params: {
+										scriptId:
+											this.getOrCreateScriptId(bridgeUri),
+										url: this.uriFromBridgeToCDP(bridgeUri),
+										startLine: 0,
+										startColumn: 0,
+										executionContextId: 1,
+									},
+								});
+							}
 						}
 					}
+
+					this.xdebugInit = true;
+
 					if (status === 'break') {
 						// Paused at breakpoint or step or exception
 						// Get more info: which breakpoint or where

@@ -5,8 +5,8 @@ import type { PHP } from '@php-wasm/universal';
 import { EventEmitter } from 'events';
 import { CDPServer } from '../lib/cdp-server';
 import { DbgpSession } from '../lib/dbgp-session';
-import { XdebugCDPBridge } from '../lib/xdebug-cdp-bridge';
 import { startBridge } from '../lib/start-bridge';
+import { XdebugCDPBridge } from '../lib/xdebug-cdp-bridge';
 import { type Log, logger, LogSeverity } from '@php-wasm/logger';
 
 describe('Bridge', () => {
@@ -113,6 +113,16 @@ describe('Bridge', () => {
 			const result = await args.getPHPFile('file:///custom.php');
 			expect(getPHPFile).toHaveBeenCalledWith('file:///custom.php');
 			expect(result).toBe('<?php echo "Hello World";');
+		});
+
+		it('excludes given paths', async () => {
+			const paths = ['/foo', '/bar'];
+
+			await startBridge({ excludedPaths: paths });
+
+			const args = (XdebugCDPBridge as any).mock.calls[0][2];
+
+			expect(args.excludedPaths).toEqual(paths);
 		});
 	});
 
