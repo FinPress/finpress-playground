@@ -115,12 +115,21 @@
 				"maxWarnings": 0
 			}
 		},
-		"test": {
+		"test-asyncify": {
 			"executor": "@nx/vite:test",
 			"outputs": ["{workspaceRoot}/coverage/packages/php-wasm/web"],
 			"options": {
-				"passWithNoTests": true,
-				"reportsDirectory": "../../coverage/packages/php-wasm/web"
+				"reportsDirectory": "../../coverage/packages/php-wasm/web",
+				"testFiles": ["php-dynamic-loading.spec.ts"]
+			}
+		},
+		"test-jspi": {
+			"executor": "@nx/vite:test",
+			"outputs": ["{workspaceRoot}/coverage/packages/php-wasm/web"],
+			"options": {
+				"configFile": "packages/php-wasm/web/vite.jspi.config.ts",
+				"reportsDirectory": "../../coverage/packages/php-wasm/web",
+				"testFiles": ["php-dynamic-loading.spec.ts"]
 			}
 		},
 		"typecheck": {

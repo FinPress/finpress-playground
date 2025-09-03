@@ -1,7 +1,8 @@
 /// <reference types="vitest" />
-import { join } from 'path';
+import path from 'path';
 import { defineConfig } from 'vite';
 import dts from 'vite-plugin-dts';
+import { Plugin } from 'vite';
 
 // eslint-disable-next-line @nx/enforce-module-boundaries
 import { viteTsConfigPaths } from '../../vite-extensions/vite-ts-config-paths';
@@ -20,7 +21,7 @@ export default defineConfig(({ command }) => {
 			}),
 			dts({
 				entryRoot: 'src',
-				tsconfigPath: join(__dirname, 'tsconfig.lib.json'),
+				tsconfigPath: path.join(__dirname, 'tsconfig.lib.json'),
 				pathsToAliases: false,
 			}),
 			{
@@ -47,6 +48,40 @@ export default defineConfig(({ command }) => {
 					}
 				},
 			},
+			{
+				name: 'import-url',
+				enforce: 'pre',
+
+				resolveId(id: string, importer: string): any {
+					if (id.startsWith('import-url:')) {
+						return id;
+					}
+
+					if (!path.isAbsolute(id) && id.endsWith('?url')) {
+						const filepath = path.resolve(
+							path.dirname(importer),
+							id
+						);
+						return `import-url:${filepath}`;
+					}
+
+					return null;
+				},
+
+				load(id: string): any {
+					if (id.startsWith('import-url:')) {
+						const encodedPath = id.slice('import-url:'.length);
+						const filePath = encodedPath.replace('?url', '');
+
+						return {
+							code: `export default ${JSON.stringify(filePath)};`,
+							map: null,
+						};
+					}
+
+					return null;
+				},
+			} as Plugin,
 			/**
 			 * Vite can't extract static asset in the library mode:
 			 * https://github.com/vitejs/vite/issues/3295
