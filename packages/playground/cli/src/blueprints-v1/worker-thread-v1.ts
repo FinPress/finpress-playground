@@ -1,7 +1,7 @@
 import type { FileLockManager } from '@php-wasm/node';
 import { loadNodeRuntime } from '@php-wasm/node';
 import { EmscriptenDownloadMonitor } from '@php-wasm/progress';
-import type { RemoteAPI, SupportedPHPVersion } from '@php-wasm/universal';
+import type { PHP, RemoteAPI, SupportedPHPVersion } from '@php-wasm/universal';
 import {
 	PHPWorker,
 	consumeAPI,
@@ -151,6 +151,9 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 					WP_DEBUG_DISPLAY: false,
 				};
 
+			let completedWordPressBoot = false;
+			const phpInstancesDuringWordPressBoot: Set<PHP> = new Set();
+
 			const requestHandler = await bootWordPress({
 				siteUrl,
 				createPhpRuntime: async (isPrimary) => {
@@ -168,13 +171,7 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 							fileLockManager: this.fileLockManager!,
 							processId,
 							trace: trace ? tracePhpWasm : undefined,
-							phpWasmInitOptions: isPrimary
-								? // Only pass a native /internal dir to the primary PHP process
-								  // because the secondary PHP process will proxy to it.
-								  {
-										nativeInternalDirPath,
-								  }
-								: {},
+							phpWasmInitOptions: { nativeInternalDirPath },
 						},
 						followSymlinks,
 						withXdebug,
@@ -202,27 +199,43 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 					allow_url_fopen: '1',
 					disable_functions: '',
 				},
-				hooks: {
-					async beforeWordPressFiles(php) {
-						await mountResources(php, mountsBeforeWpInstall);
-					},
-				},
 				cookieStore: internalCookieStore ? undefined : false,
 				dataSqlPath,
 				spawnHandler: sandboxedSpawnHandlerFactory,
 				async onPHPInstanceCreated(php, { isPrimary }) {
-					if (!isPrimary) {
-						await mountResources(php, mountsBeforeWpInstall);
+					// Mounts applied immediately after PHP instance creation
+					// will be mounted before WP install.
+					await mountResources(php, mountsBeforeWpInstall);
+
+					if (completedWordPressBoot) {
 						await mountResources(php, mountsAfterWpInstall);
+					} else {
+						// TODO: @adamziel can we create non-primary PHP instances during WP boot? I think so...
+						console.log(
+							'PHP instance created during WordPress boot'
+						);
+						console.log(`isPrimary: ${isPrimary}`);
+						// Remember PHP instances that need additional mounts after WP boot/install.
+						phpInstancesDuringWordPressBoot.add(php);
 					}
 				},
 			});
 			this.__internal_setRequestHandler(requestHandler);
+			completedWordPressBoot = true;
 
 			const primaryPhp = await requestHandler.getPrimaryPhp();
 			await this.setPrimaryPHP(primaryPhp);
 
-			mountResources(primaryPhp, mountsAfterWpInstall);
+			// Apply post-install mounts to PHP instances created during WordPress boot.
+			for (const php of phpInstancesDuringWordPressBoot) {
+				// TODO: Log details of this behavior
+				console.log(
+					'Applying post-install mounts to PHP instance created during WordPress boot',
+					mountsAfterWpInstall
+				);
+				await mountResources(php, mountsAfterWpInstall);
+			}
+			phpInstancesDuringWordPressBoot.clear();
 
 			setApiReady();
 		} catch (e) {
@@ -275,9 +288,7 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 							ENV: {
 								DOCROOT: '/wordpress',
 							},
-							phpWasmInitOptions: {
-								nativeInternalDirPath,
-							},
+							phpWasmInitOptions: { nativeInternalDirPath },
 						},
 						followSymlinks: allow?.includes('follow-symlinks'),
 					});
