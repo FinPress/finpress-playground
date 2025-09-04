@@ -295,20 +295,6 @@ export async function parseOptionsAndRunCLI() {
 							'The --experimental-multi-worker flag must be a positive integer greater than 1.'
 						);
 					}
-
-					const isMountingWordPressDir = (mount: Mount) =>
-						mount.vfsPath === '/wordpress';
-					if (
-						!args.mount?.some(isMountingWordPressDir) &&
-						!(args['mount-before-install'] as any)?.some(
-							isMountingWordPressDir
-						)
-					) {
-						throw new Error(
-							'Please mount a real filesystem directory as the /wordpress directory before using the --experimental-multi-worker flag. For example: ' +
-								'--mount-dir-before-install ./empty-dir /wordpress'
-						);
-					}
 				}
 
 				if (args['experimental-blueprints-v2-runner'] === true) {
@@ -569,6 +555,7 @@ export async function runCLI(args: RunCLIArgs): Promise<RunCLIServer> {
 			// NOTE: This is an async operation, but we do not care to block on it.
 			// Let's let the cleanup happen as the main thread has time.
 			cleanupStalePlaygroundTempDirs(tempDirRoot);
+			// TODO: Handle SIGTERM and clean up current dir before exit?
 
 			// NOTE: We do not add mount declarations for /internal here
 			// because it will be mounted as part of php-wasm init.
