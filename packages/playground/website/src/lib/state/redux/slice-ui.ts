@@ -10,7 +10,7 @@ export type SiteError =
 	| 'site-boot-failed'
 	| 'github-artifact-expired';
 
-export type SiteManagerSection = 'sidebar' | 'site-details' | 'blueprints';
+export type SiteManagerSection = 'sidebar' | 'site-details' | 'blueprints' | 'playground-demos';
 export interface UIState {
 	activeSite?: {
 		slug: string;
