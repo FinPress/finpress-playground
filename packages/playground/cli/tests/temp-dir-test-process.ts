@@ -1,5 +1,6 @@
-import { create } from 'domain';
 import { createPlaygroundCliTempDir } from '../src/temp-dir';
+import fs from 'fs';
+import path from 'path';
 
 if (process.send === undefined) {
 	console.error('process.send is undefined');
@@ -8,12 +9,16 @@ if (process.send === undefined) {
 
 process.on('message', async (message: any) => {
 	if (message.type === 'create-temp-dir') {
+		const tempDir = await createPlaygroundCliTempDir(
+			message.substrToIdentifyTempDirs,
+			message.skipCleanup ?? false
+		);
+		// Add a file to the temp dir to test that cleanup works
+		// on non-empty dirs.
+		fs.writeFileSync(path.join(tempDir, 'test.txt'), 'test');
 		process.send!({
 			type: 'temp-dir',
-			tempDir: await createPlaygroundCliTempDir(
-				message.substrToIdentifyTempDirs,
-				message.skipCleanup ?? false
-			),
+			tempDir,
 		});
 	} else if (message.type === 'exit') {
 		process.exit(0);
