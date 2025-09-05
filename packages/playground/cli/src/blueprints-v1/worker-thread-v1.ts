@@ -1,7 +1,7 @@
 import type { FileLockManager } from '@php-wasm/node';
 import { loadNodeRuntime } from '@php-wasm/node';
 import { EmscriptenDownloadMonitor } from '@php-wasm/progress';
-import type { PHP, RemoteAPI, SupportedPHPVersion } from '@php-wasm/universal';
+import type { RemoteAPI, SupportedPHPVersion } from '@php-wasm/universal';
 import {
 	PHPWorker,
 	consumeAPI,
@@ -150,13 +150,9 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 					WP_DEBUG_LOG: true,
 					WP_DEBUG_DISPLAY: false,
 				};
-
-			let completedWordPressBoot = false;
-			const phpInstancesDuringWordPressBoot: Set<PHP> = new Set();
-
 			const requestHandler = await bootWordPress({
 				siteUrl,
-				createPhpRuntime: async (isPrimary) => {
+				createPhpRuntime: async () => {
 					const processId = nextProcessId;
 
 					if (nextProcessId < lastProcessId) {
@@ -207,35 +203,23 @@ export class PlaygroundCliBlueprintV1Worker extends PHPWorker {
 					// will be mounted before WP install.
 					await mountResources(php, mountsBeforeWpInstall);
 
-					if (completedWordPressBoot) {
-						await mountResources(php, mountsAfterWpInstall);
+					if (isPrimary) {
+						// Do not mount for the primary process in the primary worker
+						// because we want to mount after WordPress installation is complete.
 					} else {
-						// TODO: @adamziel can we create non-primary PHP instances during WP boot? I think so...
-						console.log(
-							'PHP instance created during WordPress boot'
-						);
-						console.log(`isPrimary: ${isPrimary}`);
-						// Remember PHP instances that need additional mounts after WP boot/install.
-						phpInstancesDuringWordPressBoot.add(php);
+						// TODO: What is the use case for post-install mounts?
+						// TODO: Can we trust that no non-primary PHP instances will be created
+						// until the Blueprint is done running?
+						await mountResources(php, mountsAfterWpInstall);
 					}
 				},
 			});
 			this.__internal_setRequestHandler(requestHandler);
-			completedWordPressBoot = true;
 
 			const primaryPhp = await requestHandler.getPrimaryPhp();
 			await this.setPrimaryPHP(primaryPhp);
 
-			// Apply post-install mounts to PHP instances created during WordPress boot.
-			for (const php of phpInstancesDuringWordPressBoot) {
-				// TODO: Log details of this behavior
-				console.log(
-					'Applying post-install mounts to PHP instance created during WordPress boot',
-					mountsAfterWpInstall
-				);
-				await mountResources(php, mountsAfterWpInstall);
-			}
-			phpInstancesDuringWordPressBoot.clear();
+			await mountResources(primaryPhp, mountsAfterWpInstall);
 
 			setApiReady();
 		} catch (e) {

@@ -261,7 +261,8 @@ export async function bootRequestHandler(options: BootRequestHandlerOptions) {
 		 * the filesystem there is the source of truth
 		 * for all other PHP instances.
 		 */
-		// TODO: Only write these files for the first PHP instance of the first worker created during WordPress boot
+		// TODO: Only write these files for the first PHP instance of the
+		// first worker created during WordPress boot
 		if (isPrimary) {
 			await setupPlatformLevelMuPlugins(php);
 			await writeFiles(php, '/', options.createFiles || {});

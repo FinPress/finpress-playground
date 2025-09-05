@@ -3,8 +3,8 @@ import type { FileLockManager } from '@php-wasm/node';
 import { createNodeFsMountHandler, loadNodeRuntime } from '@php-wasm/node';
 import { EmscriptenDownloadMonitor } from '@php-wasm/progress';
 import type {
-	FileTree,
 	PHP,
+	FileTree,
 	RemoteAPI,
 	SupportedPHPVersion,
 } from '@php-wasm/universal';
@@ -210,12 +210,12 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 				await mountResources(php, args['mount-before-install'] || []);
 				if (isPrimary) {
 					// Do not mount for the primary process in the primary worker
-					// because we want to mount after WordPress installation.
+					// because we want to mount after the
+					// 'blueprint.target_resolved' message.
 				} else {
-					// TODO: Is it possible for a secondary worker to be created
-					// before WordPress installation is complete? If so, we need to fix this to
-					// only mount afterward.
-					// TODO: Why do post-install mounts matter?
+					// TODO: What is the use case for post-install mounts?
+					// TODO: Can we trust that no non-primary PHP instances will be created
+					// until the Blueprint is done running?
 					await mountResources(php, args.mount || []);
 				}
 			},
@@ -413,7 +413,7 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 		try {
 			const requestHandler = await bootRequestHandler({
 				siteUrl,
-				createPhpRuntime: async (isPrimary) => {
+				createPhpRuntime: async () => {
 					const processId = nextProcessId;
 
 					if (nextProcessId < lastProcessId) {
@@ -431,13 +431,7 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 							ENV: {
 								DOCROOT: '/wordpress',
 							},
-							phpWasmInitOptions: isPrimary
-								? // Only pass a native /internal dir to the primary PHP process
-								  // because the secondary PHP process will proxy to it.
-								  {
-										nativeInternalDirPath,
-								  }
-								: {},
+							phpWasmInitOptions: { nativeInternalDirPath },
 						},
 						followSymlinks: allow?.includes('follow-symlinks'),
 						withXdebug,
