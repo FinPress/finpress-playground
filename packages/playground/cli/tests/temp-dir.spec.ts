@@ -38,7 +38,10 @@ describe('temp-dir', () => {
 		expect(fs.lstatSync(tempDir).isDirectory()).toBe(true);
 	});
 	it('should clean up a temp dir before exiting', async () => {
-		childProcess.send({ type: 'create-temp-dir' });
+		childProcess.send({
+			type: 'create-temp-dir',
+			substrToIdentifyTempDirs,
+		});
 		const tempDir = await new Promise<string>((resolve, reject) => {
 			childProcess.once('message', (message: any) => {
 				if (message.type === 'temp-dir') {
@@ -57,12 +60,12 @@ describe('temp-dir', () => {
 	});
 	it('should clean up stale temp dirs', async () => {
 		const tempDirs = [];
-
 		for (let i = 0; i < 10; i++) {
 			childProcess.send({
 				type: 'create-temp-dir',
-				// Skip cleanup so we can test cleaning up stale temp dirs.
-				skipCleanup: true,
+				substrToIdentifyTempDirs,
+				// Disable auto-cleanup so we can test stale dir cleanup.
+				autoCleanup: false,
 			});
 			const tempDir = await new Promise<string>((resolve, reject) => {
 				childProcess.once('message', (message: any) => {
@@ -95,7 +98,7 @@ describe('temp-dir', () => {
 
 		// Infer temp dir root from the first temp dir.
 		const tempDirRoot = path.dirname(tempDirs[0]);
-		cleanupStalePlaygroundTempDirs(
+		await cleanupStalePlaygroundTempDirs(
 			substrToIdentifyTempDirs,
 			staleAgeInMillis,
 			tempDirRoot
@@ -105,8 +108,13 @@ describe('temp-dir', () => {
 			expect(fs.existsSync(tempDir)).toBe(false);
 		}
 	});
-	it('should not clean up stale temp dirs if the process is still running', async () => {
-		childProcess.send({ type: 'create-temp-dir' });
+	it('should not clean up stale temp dir if the process is still running', async () => {
+		childProcess.send({
+			type: 'create-temp-dir',
+			substrToIdentifyTempDirs,
+			// Disable auto-cleanup so we can test stale dir cleanup.
+			autoCleanup: false,
+		});
 		const tempDir = await new Promise<string>((resolve, reject) => {
 			childProcess.once('message', (message: any) => {
 				if (message.type === 'temp-dir') {
@@ -128,7 +136,7 @@ describe('temp-dir', () => {
 		});
 
 		expect(childProcess.exitCode).toBe(null);
-		cleanupStalePlaygroundTempDirs(
+		await cleanupStalePlaygroundTempDirs(
 			substrToIdentifyTempDirs,
 			staleAgeInMillis,
 			path.dirname(tempDir)
@@ -142,7 +150,7 @@ describe('temp-dir', () => {
 		});
 		expect(childProcess.exitCode).toBe(0);
 
-		cleanupStalePlaygroundTempDirs(
+		await cleanupStalePlaygroundTempDirs(
 			substrToIdentifyTempDirs,
 			staleAgeInMillis,
 			path.dirname(tempDir)

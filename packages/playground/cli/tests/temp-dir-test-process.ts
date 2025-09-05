@@ -12,7 +12,7 @@ process.on('message', async (message: any) => {
 	if (message.type === 'create-temp-dir') {
 		const tempDir = await createPlaygroundCliTempDir(
 			message.substrToIdentifyTempDirs,
-			message.skipCleanup ?? false
+			message.autoCleanup
 		);
 		// Add a file to the temp dir to test that cleanup works
 		// on non-empty dirs.

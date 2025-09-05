@@ -546,7 +546,6 @@ export async function runCLI(args: RunCLIArgs): Promise<RunCLIServer> {
 				tempDirStaleAgeInMillis,
 				tempDirRoot
 			);
-			// TODO: Handle SIGTERM and clean up current dir before exit?
 
 			// NOTE: We do not add mount declarations for /internal here
 			// because it will be mounted as part of php-wasm init.

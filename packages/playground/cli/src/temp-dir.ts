@@ -17,13 +17,13 @@ import ps from 'ps-man';
  * based on the Playground CLI binary name and the process ID.
  *
  * @param substrToIdentifyTempDirs The substring to identify the temp dir.
- * @param skipCleanup Whether to skip cleanup on process exit. Primarily used for unit testing.
+ * @param autoCleanup Whether to skip cleanup on process exit. Primarily used for unit testing.
  * @returns The path to the temp dir.
  */
 export async function createPlaygroundCliTempDir(
 	substrToIdentifyTempDirs: string,
-	// Allow skipping cleanup for test purposes.
-	skipCleanup = false
+	// Allow controlling auto-cleanup for test purposes.
+	autoCleanup = true
 ) {
 	const nodeBinaryName = path.basename(process.argv0);
 
@@ -47,10 +47,11 @@ export async function createPlaygroundCliTempDir(
 		})
 	).path;
 
-	if (!skipCleanup) {
+	if (autoCleanup) {
 		// Request graceful cleanup on process exit.
 		tmpSetGracefulCleanup();
 	}
+
 	return nativeDirPath;
 }
 
@@ -74,20 +75,25 @@ export async function cleanupStalePlaygroundTempDirs(
 		staleAgeInMillis,
 		tempRootDir
 	);
-	for (const stalePlaygroundTempDir of stalePlaygroundTempDirs) {
-		fs.rm(stalePlaygroundTempDir, { recursive: true }, (err) => {
-			if (err) {
-				logger.warn(
-					`Failed to delete stale Playground temp dir: ${stalePlaygroundTempDir}`,
-					err
-				);
-			} else {
-				logger.info(
-					`Deleted stale Playground temp dir: ${stalePlaygroundTempDir}`
-				);
-			}
-		});
-	}
+	const promisesToRemove = stalePlaygroundTempDirs.map(
+		(stalePlaygroundTempDir) =>
+			new Promise<void>((resolve) => {
+				fs.rm(stalePlaygroundTempDir, { recursive: true }, (err) => {
+					if (err) {
+						logger.warn(
+							`Failed to delete stale Playground temp dir: ${stalePlaygroundTempDir}`,
+							err
+						);
+					} else {
+						logger.info(
+							`Deleted stale Playground temp dir: ${stalePlaygroundTempDir}`
+						);
+					}
+					resolve();
+				});
+			})
+	);
+	await Promise.all(promisesToRemove);
 }
 
 async function findStalePlaygroundTempDirs(
@@ -178,6 +184,8 @@ async function doesProcessExist(pid: string, executableName: string) {
 				{
 					pid,
 					name: executableName,
+					// Remove path from executable name in the results.
+					clean: true,
 				},
 				(err: any, processes: ProcessInfo[]) => {
 					if (err) {
