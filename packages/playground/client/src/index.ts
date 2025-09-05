@@ -25,7 +25,13 @@ export {
 export { phpVar, phpVars } from '@php-wasm/util';
 export type { PlaygroundClient, MountDescriptor };
 
-import type { Blueprint, OnStepCompleted } from '@wp-playground/blueprints';
+import { runBlueprintV2 } from '@wp-playground/blueprints';
+import type {
+	Blueprint,
+	BlueprintV2Declaration,
+	OnStepCompleted,
+	ParsedBlueprintV2Declaration,
+} from '@wp-playground/blueprints';
 import { compileBlueprint, runBlueprintSteps } from '@wp-playground/blueprints';
 import { consumeAPI } from '@php-wasm/web';
 import { ProgressTracker } from '@php-wasm/progress';
@@ -41,6 +47,10 @@ export interface StartPlaygroundOptions {
 	progressTracker?: ProgressTracker;
 	disableProgressBar?: boolean;
 	blueprint?: Blueprint;
+	/**
+	 * Prefer experimental Blueprints v2 PHP runner instead of TypeScript steps
+	 */
+	experimentalBlueprintsV2Runner?: boolean;
 	onBlueprintStepCompleted?: OnStepCompleted;
 	/**
 	 * Called when the playground client is connected, but before the blueprint
@@ -114,6 +124,7 @@ export async function startPlaygroundWeb({
 	corsProxy,
 	shouldInstallWordPress,
 	sqliteDriverVersion,
+	experimentalBlueprintsV2Runner,
 }: StartPlaygroundOptions): Promise<PlaygroundClient> {
 	assertLikelyCompatibleRemoteOrigin(remoteUrl);
 	allowStorageAccessByUserActivation(iframe);
@@ -128,12 +139,19 @@ export async function startPlaygroundWeb({
 		blueprint = {};
 	}
 
-	const compiled = await compileBlueprint(blueprint, {
-		progress: progressTracker.stage(0.5),
-		onStepCompleted: onBlueprintStepCompleted,
-		corsProxy,
-	});
-
+	const compiled = experimentalBlueprintsV2Runner
+		? await compileBlueprint(
+				{},
+				{
+					progress: progressTracker.stage(0.5),
+					corsProxy,
+				}
+		  )
+		: await compileBlueprint(blueprint, {
+				progress: progressTracker.stage(0.5),
+				onStepCompleted: onBlueprintStepCompleted,
+				corsProxy,
+		  });
 	await new Promise((resolve) => {
 		iframe.src = remoteUrl;
 		iframe.addEventListener('load', resolve, false);
@@ -167,8 +185,32 @@ export async function startPlaygroundWeb({
 	collectPhpLogs(logger, playground);
 	onClientConnected(playground);
 
-	if (onBeforeBlueprint) {
-		await onBeforeBlueprint();
+	// If the caller requested the v2 runner and provided a blueprint,
+	// execute it via PHP before running any (empty) TS steps.
+	if (experimentalBlueprintsV2Runner && blueprint) {
+		await playground.setProgress({
+			caption: 'Running Blueprint',
+			isIndefinite: false,
+			visible: true,
+			progress: 0,
+		});
+		const streamed = await runBlueprintV2({
+			php: playground,
+			blueprint: blueprint as
+				| BlueprintV2Declaration
+				| ParsedBlueprintV2Declaration,
+			onMessage: async (message) => {
+				if ((message as any).type === 'blueprint.progress') {
+					await playground.setProgress({
+						caption: ((message as any).caption || 'Working').trim(),
+						progress: (message as any).progress,
+						isIndefinite: false,
+						visible: true,
+					});
+				}
+			},
+		});
+		await streamed.finished;
 	}
 
 	await runBlueprintSteps(compiled, playground);
