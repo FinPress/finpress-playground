@@ -226,7 +226,6 @@ export class PlaygroundCliBlueprintV2Worker extends PHPWorker {
 		await this.bootRequestHandler(requestHandlerOptions);
 
 		const primaryPhp = this.__internal_getPHP()!;
-		await mountResources(primaryPhp, args['mount-before-install'] || []);
 
 		if (args.mode === 'mount-only') {
 			await mountResources(primaryPhp, args.mount || []);
