@@ -8,7 +8,7 @@ import path from 'path';
 
 const dependencyFilename = path.join(__dirname, '8_3_25', 'php_8_3.wasm');
 export { dependencyFilename };
-export const dependenciesTotalSize = 32574325;
+export const dependenciesTotalSize = 26008119;
 const phpVersionString = '8.3.25';
 export function init(RuntimeName, PHPLoader) {
 	// The rest of the code comes from the built php.js file and esm-suffix.js
@@ -848,7 +848,7 @@ export function init(RuntimeName, PHPLoader) {
 		},
 	};
 
-	var ___heap_base = 15214432;
+	var ___heap_base = 13877792;
 
 	var alignMemory = (size, alignment) => {
 		return Math.ceil(size / alignment) * alignment;
@@ -1012,7 +1012,7 @@ export function init(RuntimeName, PHPLoader) {
 
 	/** @type {WebAssembly.Table} */
 	var wasmTable = new WebAssembly.Table({
-		initial: 15739,
+		initial: 11248,
 		element: 'anyfunc',
 	});
 	var getWasmTableEntry = (funcPtr) => {
@@ -1743,13 +1743,13 @@ export function init(RuntimeName, PHPLoader) {
 		1024
 	);
 
-	var ___stack_high = 15214432;
+	var ___stack_high = 13877792;
 
-	var ___stack_low = 14165856;
+	var ___stack_low = 12829216;
 
 	var ___stack_pointer = new WebAssembly.Global(
 		{ value: 'i32', mutable: true },
-		15214432
+		13877792
 	);
 
 	var PATH = {
@@ -6578,7 +6578,7 @@ export function init(RuntimeName, PHPLoader) {
 		O_NONBLOCK: 2048,
 		POLLHUP: 16,
 		SETFL_MASK: 3072,
-		init: function (phpWasmInitOptions) {
+		init: function () {
 			Module['ENV'] = Module['ENV'] || {};
 			// Ensure a platform-level bin directory for a fallback `php` binary.
 			Module['ENV']['PATH'] = [
@@ -6588,48 +6588,28 @@ export function init(RuntimeName, PHPLoader) {
 				.filter(Boolean)
 				.join(':');
 
-			// The /request directory is required by the C module. It's where the
+			// The /internal directory is required by the C module. It's where the
 			// stdout, stderr, and headers information are written for the JavaScript
-			// code to read later on. This is per-request state that is isolated to a
-			// single PHP process.
-			FS.mkdir('/request');
-			// The /internal directory is shared amongst all PHP processes
-			// and contains wp-config.php, constants, etc.
+			// code to read later on.
 			FS.mkdir('/internal');
-
-			if (phpWasmInitOptions?.nativeInternalDirPath) {
-				FS.mount(
-					FS.filesystems.NODEFS,
-					{ root: phpWasmInitOptions.nativeInternalDirPath },
-					'/internal'
-				);
-			}
-
 			// The files from the shared directory are shared between all the
 			// PHP processes managed by PHPProcessManager.
-			FS.mkdirTree('/internal/shared');
-
+			FS.mkdir('/internal/shared');
 			// The files from the preload directory are preloaded using the
 			// auto_prepend_file php.ini directive.
-			FS.mkdirTree('/internal/shared/preload');
+			FS.mkdir('/internal/shared/preload');
 			// Platform-level bin directory for a fallback `php` binary. Without it,
 			// PHP may not populate the PHP_BINARY constant.
-			FS.mkdirTree('/internal/shared/bin');
+			FS.mkdir('/internal/shared/bin');
 			const originalOnRuntimeInitialized = Module['onRuntimeInitialized'];
 			Module['onRuntimeInitialized'] = () => {
-				const { node: phpBinaryNode } = FS.lookupPath(
+				// Dummy PHP binary for PHP to populate the PHP_BINARY constant.
+				FS.writeFile(
 					'/internal/shared/bin/php',
-					{ noent_okay: true }
+					new TextEncoder().encode('#!/bin/sh\nphp "$@"')
 				);
-				if (!phpBinaryNode) {
-					// Dummy PHP binary for PHP to populate the PHP_BINARY constant.
-					FS.writeFile(
-						'/internal/shared/bin/php',
-						new TextEncoder().encode('#!/bin/sh\nphp "$@"')
-					);
-					// It must be executable to be used by PHP.
-					FS.chmod('/internal/shared/bin/php', 0o755);
-				}
+				// It must be executable to be used by PHP.
+				FS.chmod('/internal/shared/bin/php', 0o755);
 				originalOnRuntimeInitialized();
 			};
 
@@ -6647,7 +6627,7 @@ export function init(RuntimeName, PHPLoader) {
 					return length;
 				},
 			});
-			FS.mkdev('/request/stdout', FS.makedev(64, 0));
+			FS.mkdev('/internal/stdout', FS.makedev(64, 0));
 
 			FS.registerDevice(FS.makedev(63, 0), {
 				open: () => {},
@@ -6659,7 +6639,7 @@ export function init(RuntimeName, PHPLoader) {
 					return length;
 				},
 			});
-			FS.mkdev('/request/stderr', FS.makedev(63, 0));
+			FS.mkdev('/internal/stderr', FS.makedev(63, 0));
 
 			FS.registerDevice(FS.makedev(62, 0), {
 				open: () => {},
@@ -6671,7 +6651,7 @@ export function init(RuntimeName, PHPLoader) {
 					return length;
 				},
 			});
-			FS.mkdev('/request/headers', FS.makedev(62, 0));
+			FS.mkdev('/internal/headers', FS.makedev(62, 0));
 
 			// Handle events.
 			PHPWASM.EventEmitter = ENVIRONMENT_IS_NODE
@@ -31216,7 +31196,7 @@ export function init(RuntimeName, PHPLoader) {
 	if (ENVIRONMENT_IS_NODE) {
 		NODEFS.staticInit();
 	}
-	PHPWASM.init(PHPLoader?.phpWasmInitOptions);
+	PHPWASM.init();
 
 	Module['requestAnimationFrame'] = MainLoop.requestAnimationFrame;
 	Module['pauseMainLoop'] = MainLoop.pause;
@@ -31282,13 +31262,13 @@ export function init(RuntimeName, PHPLoader) {
 	// End JS library code
 
 	var ASM_CONSTS = {
-		13232574: ($0) => {
+		12633182: ($0) => {
 			if (!$0) {
 				AL.alcErr = 0xa004;
 				return 1;
 			}
 		},
-		13232622: ($0) => {
+		12633230: ($0) => {
 			if (!AL.currentCtx) {
 				err('alGetProcAddress() called without a valid context');
 				return 1;
@@ -34124,8 +34104,6 @@ export function init(RuntimeName, PHPLoader) {
 	var _wasm_sleep = (Module['_wasm_sleep'] = (a0) =>
 		(_wasm_sleep = Module['_wasm_sleep'] = wasmExports['wasm_sleep'])(a0));
 	var _fflush = (a0) => (_fflush = wasmExports['fflush'])(a0);
-	var ___cxa_throw = (a0, a1, a2) =>
-		(___cxa_throw = wasmExports['__cxa_throw'])(a0, a1, a2);
 	var _calloc = (a0, a1) => (_calloc = wasmExports['calloc'])(a0, a1);
 	var _flock = (Module['_flock'] = (a0, a1) =>
 		(_flock = Module['_flock'] = wasmExports['flock'])(a0, a1));
@@ -34250,14 +34228,16 @@ export function init(RuntimeName, PHPLoader) {
 	var _emscripten_stack_get_current = () =>
 		(_emscripten_stack_get_current =
 			wasmExports['emscripten_stack_get_current'])();
+	var ___cxa_demangle = (a0, a1, a2, a3) =>
+		(___cxa_demangle = wasmExports['__cxa_demangle'])(a0, a1, a2, a3);
 	var ___cxa_decrement_exception_refcount = (a0) =>
 		(___cxa_decrement_exception_refcount =
 			wasmExports['__cxa_decrement_exception_refcount'])(a0);
+	var ___cxa_throw = (a0, a1, a2) =>
+		(___cxa_throw = wasmExports['__cxa_throw'])(a0, a1, a2);
 	var ___cxa_increment_exception_refcount = (a0) =>
 		(___cxa_increment_exception_refcount =
 			wasmExports['__cxa_increment_exception_refcount'])(a0);
-	var ___cxa_demangle = (a0, a1, a2, a3) =>
-		(___cxa_demangle = wasmExports['__cxa_demangle'])(a0, a1, a2, a3);
 	var ___thrown_object_from_unwind_exception = (a0) =>
 		(___thrown_object_from_unwind_exception =
 			wasmExports['__thrown_object_from_unwind_exception'])(a0);

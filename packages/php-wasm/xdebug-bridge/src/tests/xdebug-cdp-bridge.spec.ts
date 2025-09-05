@@ -1,4 +1,5 @@
 import fs from 'fs';
+import crypto from 'crypto';
 import { vi } from 'vitest';
 import { DbgpSession } from '../lib/dbgp-session';
 import { CDPServer } from '../lib/cdp-server';
@@ -12,16 +13,29 @@ describe('XdebugCDPBridge', () => {
 	let dbgpSession: DbgpSession;
 	let cdpServer: CDPServer;
 	let bridge: XdebugCDPBridge;
+	let fixtures: string;
+
+	function hash(id: number): string {
+		return crypto
+			.createHash('sha256')
+			.update(String(id))
+			.digest('hex')
+			.slice(0, 16);
+	}
 
 	beforeEach(async () => {
 		php = new PHP(
 			await loadNodeRuntime(RecommendedPHPVersion, { withXdebug: true })
 		);
 
+		fixtures = `${import.meta.dirname}/fixtures`;
+
 		dbgpSession = new DbgpSession();
 		cdpServer = new CDPServer();
 		bridge = new XdebugCDPBridge(dbgpSession, cdpServer, {
-			knownScriptUrls: fs.readdirSync(`${import.meta.dirname}/fixtures`),
+			knownScriptUrls: fs
+				.readdirSync(`${import.meta.dirname}/fixtures`)
+				.map((file) => `${fixtures}/${file}`),
 			getPHPFile: (file) => php.readFileAsText(file),
 		});
 
@@ -40,8 +54,12 @@ describe('XdebugCDPBridge', () => {
 	});
 
 	it('initializes with correct script IDs', () => {
-		expect(bridge['scriptIdByUrl'].get('array.php')).toBe('1');
-		expect(bridge['scriptIdByUrl'].get('test.php')).toBe('2');
+		expect(bridge['scriptIdByUrl'].get(`${fixtures}/array.php`)).toBe(
+			hash(1)
+		);
+		expect(bridge['scriptIdByUrl'].get(`${fixtures}/test.php`)).toBe(
+			hash(2)
+		);
 	});
 
 	it('registers event handlers in start function', () => {
@@ -56,14 +74,10 @@ describe('XdebugCDPBridge', () => {
 			expect.any(Function)
 		);
 		expect(dbgpSession.on).toHaveBeenCalledWith(
-			'close',
+			'disconnected',
 			expect.any(Function)
 		);
 
-		expect(cdpServer.on).toHaveBeenCalledWith(
-			'clientConnected',
-			expect.any(Function)
-		);
 		expect(cdpServer.on).toHaveBeenCalledWith(
 			'message',
 			expect.any(Function)
@@ -112,7 +126,7 @@ describe('XdebugCDPBridge', () => {
 			id: 202,
 			method: 'Debugger.setBreakpointByUrl',
 			params: {
-				url: 'file:///test.php',
+				url: `file://placeholders/${hash(2)}`,
 				lineNumber: 4,
 			},
 		});
@@ -123,7 +137,7 @@ describe('XdebugCDPBridge', () => {
 				breakpointId: '1',
 				locations: [
 					{
-						scriptId: '3',
+						scriptId: hash(2),
 						lineNumber: 4,
 						columnNumber: 0,
 					},
@@ -136,8 +150,8 @@ describe('XdebugCDPBridge', () => {
 		bridge['breakpoints'].set('1', {
 			cdpId: '1',
 			xdebugId: null,
-			file: 'file:///test.php',
-			line: 5,
+			fileUri: `file://placeholders/${hash(2)}`,
+			lineNumber: 5,
 		});
 
 		bridge['handleCdpMessage']({
@@ -153,14 +167,21 @@ describe('XdebugCDPBridge', () => {
 		});
 	});
 
-	it('connects to Xdebug and pauses at a breakpoint', async () => {
+	it('connects to Xdebug and pauses at a given breakpoint', async () => {
 		bridge.start();
 
-		const script = fs.readFileSync(
-			`${import.meta.dirname}/fixtures/test.php`
-		);
+		bridge['handleCdpMessage']({
+			id: 3,
+			method: 'Debugger.setBreakpointByUrl',
+			params: {
+				url: `file://placeholders/${hash(2)}`,
+				lineNumber: 2,
+			},
+		});
 
-		await php.runStream({ code: script.toString() });
+		await php.runStream({
+			scriptPath: `${fixtures}/test.php`,
+		});
 
 		await new Promise((resolve) => {
 			const original = cdpServer.sendMessage.bind(cdpServer);
@@ -170,19 +191,44 @@ describe('XdebugCDPBridge', () => {
 			});
 		});
 
+		expect(
+			[...bridge['scriptIdByUrl'].entries()].find(
+				([, v]) => v === hash(2)
+			)?.[0]
+		).toBe(`${fixtures}/test.php`);
+
 		expect(cdpServer.sendMessage).toHaveBeenCalledWith(
-			expect.objectContaining({ method: 'Debugger.paused' })
+			expect.objectContaining({
+				method: 'Debugger.paused',
+				params: expect.objectContaining({
+					callFrames: expect.arrayContaining([
+						expect.objectContaining({
+							location: expect.objectContaining({
+								scriptId: hash(2),
+								lineNumber: 2,
+							}),
+						}),
+					]),
+				}),
+			})
 		);
 	});
 
-	it('connects to Xdebug, pause at a breakpoint, steps over and returns correct stack', async () => {
+	it('connects to Xdebug, pause at a given breakpoint, steps over and returns correct stack', async () => {
 		bridge.start();
 
-		const script = fs.readFileSync(
-			`${import.meta.dirname}/fixtures/array.php`
-		);
+		bridge['handleCdpMessage']({
+			id: 3,
+			method: 'Debugger.setBreakpointByUrl',
+			params: {
+				url: `file://placeholders/${hash(1)}`,
+				lineNumber: 15,
+			},
+		});
 
-		await php.runStream({ code: script.toString() });
+		await php.runStream({
+			scriptPath: `${fixtures}/array.php`,
+		});
 
 		// 5 transactions were already sent before the first pause.
 		let steps = 5;
@@ -193,9 +239,7 @@ describe('XdebugCDPBridge', () => {
 			const originalSendMessage = cdpServer.sendMessage.bind(cdpServer);
 			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((message) => {
 				if (message.method === 'Debugger.paused') {
-					if (steps < 8) {
-						dbgpSession.sendCommand(`step_over -i ${steps}`);
-					} else if (steps == 8) {
+					if (steps == 5) {
 						dbgpSession.sendCommand(
 							`property_get -d 0 -n $nested_array -p 0 -m 32 -i ${steps}`
 						);
@@ -211,11 +255,11 @@ describe('XdebugCDPBridge', () => {
 			vi.spyOn(dbgpSession as any, 'onData').mockImplementation(
 				(data) => {
 					if ((data as string).includes('command="property_get')) {
-						if (steps == 9) {
+						if (steps == 6) {
 							dbgpSession.sendCommand(
 								`property_get -d 0 -n $nested_array["baz"] -p 0 -m 32 -i ${steps}`
 							);
-						} else if (steps == 10) {
+						} else if (steps == 7) {
 							dbgpSession.sendCommand(
 								`property_get -d 0 -n $nested_array["baz"]["corge"] -p 0 -m 32 -i ${steps}`
 							);
@@ -251,17 +295,119 @@ describe('XdebugCDPBridge', () => {
 			);
 		});
 
-		expect(transactions[8]).toEqual([
+		expect(transactions[5]).toEqual([
 			{ name: 'foo', type: 'string' },
 			{ name: 'baz', type: 'array' },
 		]);
-		expect(transactions[9]).toEqual([
+		expect(transactions[6]).toEqual([
 			{ name: 'qux', type: 'string' },
 			{ name: 'corge', type: 'array' },
 		]);
-		expect(transactions[10]).toEqual([
+		expect(transactions[7]).toEqual([
 			{ name: 'grault', type: 'string' },
 			{ name: 'waldo', type: 'string' },
 		]);
+	});
+
+	it('connects to Xdebug and pauses on the first line read when breakOnFirstLine enabled', async () => {
+		bridge = new XdebugCDPBridge(dbgpSession, cdpServer, {
+			knownScriptUrls: fs
+				.readdirSync(fixtures)
+				.map((file) => `${fixtures}/${file}`),
+			getPHPFile: (file) => php.readFileAsText(file),
+			breakOnFirstLine: true,
+		});
+
+		bridge.start();
+
+		await php.runStream({
+			scriptPath: `${fixtures}/test.php`,
+		});
+
+		await new Promise((resolve) => {
+			const original = cdpServer.sendMessage.bind(cdpServer);
+			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((msg) => {
+				if (msg.method === 'Debugger.paused') resolve(msg);
+				return original(msg);
+			});
+		});
+
+		expect(
+			[...bridge['scriptIdByUrl'].entries()].find(
+				([, v]) => v === hash(3)
+			)?.[0]
+		).toBe('/internal/shared/auto_prepend_file.php');
+
+		expect(cdpServer.sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				method: 'Debugger.paused',
+				params: expect.objectContaining({
+					callFrames: expect.arrayContaining([
+						expect.objectContaining({
+							location: expect.objectContaining({
+								scriptId: hash(3),
+								lineNumber: 2,
+							}),
+						}),
+					]),
+				}),
+			})
+		);
+	});
+
+	it('sends a script with its correct data, source map and mappings to CDP', async () => {
+		bridge.start();
+
+		let script;
+
+		await new Promise<void>((resolve) => {
+			const original = cdpServer.sendMessage.bind(cdpServer);
+			vi.spyOn(cdpServer, 'sendMessage').mockImplementation((message) => {
+				if (message.method === 'Debugger.scriptParsed') {
+					script = message;
+					resolve();
+				}
+				return original(message);
+			});
+		});
+
+		const url = script!.params.url;
+
+		expect(Object.keys(script!.params)).toEqual([
+			'scriptId',
+			'url',
+			'startLine',
+			'startColumn',
+			'endLine',
+			'endColumn',
+			'executionContextId',
+			'sourceMapURL',
+		]);
+		expect(script!.params.scriptId).toEqual(hash(1));
+		expect(script!.params.url).toEqual(
+			expect.stringContaining('file://placeholders/')
+		);
+		expect(script!.params.endLine).toEqual(17);
+
+		const sourceMap = JSON.parse(
+			Buffer.from(
+				script!.params.sourceMapURL.split(',')[1],
+				'base64'
+			).toString('utf8')
+		);
+		const phpContent = fs.readFileSync(`${fixtures}/array.php`).toString();
+
+		expect(sourceMap.file).toEqual(url);
+		expect(sourceMap.sources).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining('file://PHP.wasm/'),
+			])
+		);
+		expect(sourceMap.sourcesContent).toEqual(
+			expect.arrayContaining([phpContent])
+		);
+		expect(sourceMap.mappings).toEqual(
+			'AAAA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA'
+		);
 	});
 });
