@@ -6,7 +6,6 @@ import {
 	createPlaygroundCliTempDir,
 	cleanupStalePlaygroundTempDirs,
 } from '../src/temp-dir';
-import exp from 'constants';
 
 describe('temp-dir', () => {
 	const substrToIdentifyTempDirs = '-test-playground-cli-temp-dir-';

@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 if (process.send === undefined) {
+	// eslint-disable-next-line no-console
 	console.error('process.send is undefined');
 	process.exit(1);
 }

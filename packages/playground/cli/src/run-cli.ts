@@ -535,12 +535,15 @@ export async function runCLI(args: RunCLIArgs): Promise<RunCLIServer> {
 			// We do not know the system temp dir,
 			// but we can try to infer from the location of the current temp dir.
 			const tempDirRoot = path.dirname(nativeDirPath);
+
+			const twoDaysInMillis = 2 * 24 * 60 * 60 * 1000;
+			const tempDirStaleAgeInMillis = twoDaysInMillis;
+
 			// NOTE: This is an async operation, but we do not care to block on it.
 			// Let's let the cleanup happen as the main thread has time.
-			const staleAgeInMillis = 2 * 24 * 60 * 60 * 1000;
 			cleanupStalePlaygroundTempDirs(
 				tempDirNameDelimiter,
-				staleAgeInMillis,
+				tempDirStaleAgeInMillis,
 				tempDirRoot
 			);
 			// TODO: Handle SIGTERM and clean up current dir before exit?

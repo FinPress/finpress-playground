@@ -10,11 +10,20 @@ import {
 // @ts-ignore -- There are no types for this package.
 import ps from 'ps-man';
 
-// TODO: Document the exported functions
+/**
+ * Create a temp dir for the Playground CLI.
+ *
+ * The temp dir is created in the system temp dir and is named
+ * based on the Playground CLI binary name and the process ID.
+ *
+ * @param substrToIdentifyTempDirs The substring to identify the temp dir.
+ * @param skipCleanup Whether to skip cleanup on process exit. Primarily used for unit testing.
+ * @returns The path to the temp dir.
+ */
 export async function createPlaygroundCliTempDir(
 	substrToIdentifyTempDirs: string,
 	// Allow skipping cleanup for test purposes.
-	skipCleanup: boolean = false
+	skipCleanup = false
 ) {
 	const nodeBinaryName = path.basename(process.argv0);
 
@@ -23,12 +32,11 @@ export async function createPlaygroundCliTempDir(
 	// Otherwise, we would have to parse the binary name from the full path.
 	const tempDirPrefix = `${nodeBinaryName}${substrToIdentifyTempDirs}${process.pid}-`;
 
-	// TODO: How can we name this to help cleanup when starting Playground CLI after a crash?
 	const nativeDirPath = (
 		await tmpDir({
 			prefix: tempDirPrefix,
 			/*
-			 * Remove the temp dir and all contents on process exit.
+			 * Allow recursive cleanup on process exit.
 			 *
 			 * NOTE: I worried about whether this cleanup would follow symlinks
 			 * and delete target files instead of unlinking the symlink,
@@ -38,11 +46,24 @@ export async function createPlaygroundCliTempDir(
 			unsafeCleanup: true,
 		})
 	).path;
-	// Request graceful cleanup on process exit.
-	tmpSetGracefulCleanup();
+
+	if (!skipCleanup) {
+		// Request graceful cleanup on process exit.
+		tmpSetGracefulCleanup();
+	}
 	return nativeDirPath;
 }
 
+/**
+ * Cleanup stale Playground temp dirs.
+ *
+ * A temp dir is considered stale if it is older than the specified age
+ * and the associated process no longer exists.
+ *
+ * @param substrToIdentifyTempDirs The substring to identify the temp dir.
+ * @param staleAgeInMillis The age in milliseconds after which a temp dir is considered stale.
+ * @param tempRootDir The root directory of the temp dirs.
+ */
 export async function cleanupStalePlaygroundTempDirs(
 	substrToIdentifyTempDirs: string,
 	staleAgeInMillis: number,
@@ -135,7 +156,6 @@ async function appearsToBeStalePlaygroundTempDir(
 		return false;
 	}
 
-	// TODO: How long should we wait before cleaning up a directory?
 	const STALE_DATE = Date.now() - staleAgeInMillis;
 	const dirStat = fs.statSync(absolutePath);
 	if (dirStat.mtime.getTime() < STALE_DATE) {
