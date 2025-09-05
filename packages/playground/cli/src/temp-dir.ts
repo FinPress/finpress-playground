@@ -10,7 +10,7 @@ import {
 // @ts-ignore -- There are no types for this package.
 import ps from 'ps-man';
 
-// TODO: Document this.
+// TODO: Document the exported functions
 export async function createPlaygroundCliTempDir(
 	substrToIdentifyTempDirs: string,
 	// Allow skipping cleanup for test purposes.
