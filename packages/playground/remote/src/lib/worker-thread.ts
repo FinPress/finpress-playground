@@ -43,6 +43,8 @@ import type { PHP, SupportedPHPVersion } from '@php-wasm/universal';
 import {
 	PHPResponse,
 	PHPWorker,
+	isPathToSharedFS,
+	proxyFileSystem,
 	sandboxedSpawnHandlerFactory,
 	SupportedPHPVersionsList,
 } from '@php-wasm/universal';
@@ -382,7 +384,28 @@ export class PlaygroundWorkerEndpoint extends PHPWorker {
 						},
 					});
 				},
-				onPHPInstanceCreated: async (php: PHP) => {
+				onPHPInstanceCreated: async (php: PHP, { isPrimary }) => {
+					if (!isPrimary) {
+						const pathsToShareBetweenPhpInstances = [
+							'/tmp',
+							requestHandler.documentRoot,
+							'/internal/shared',
+							'/internal/symlinks',
+						];
+						const pathsToProxy =
+							pathsToShareBetweenPhpInstances.filter(
+								(path) => !isPathToSharedFS(php, path)
+							);
+
+						// Proxy the filesystem for all secondary PHP instances to
+						// the primary one.
+						proxyFileSystem(
+							await requestHandler.getPrimaryPhp(),
+							php,
+							pathsToProxy
+						);
+					}
+
 					/**
 					 * Setup WP_HTTP_Fetch network transport. It must be done per PHP instance because
 					 * it binds a php.onMessage() handler which is scoped to PHP class instance. Calling
